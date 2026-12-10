@@ -166,8 +166,9 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
   const destRoot = path.resolve(dest);
   const globResults: Record<string, string[]> = {};
   const writtenFiles: string[] = [];
-  // html paths written by two pages, already reported: warn once, not on every dev recompile.
-  const reportedCollisions = new Set();
+  // html paths written by two pages at the last collect, already reported: warn once, not on every
+  // dev recompile. A collision that goes away and comes back is reported again.
+  const reportedCollisions = new Set<string>();
   let isBuild = false;
   let viteCacheDir: string | undefined;
   let logger: Logger = consoleLogger;
@@ -265,6 +266,7 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
   const collectPages = (): Page[] => {
     const pages: Page[] = [];
     const owners = new Map<string, string>();
+    const collisions = new Set<string>();
 
     Object.entries(input).forEach(([subfolder, entry]) => {
       const found = findPages(entry, { ignoreUnderscore });
@@ -290,8 +292,8 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
           if ((onCollision ?? (isBuild ? 'error' : 'warn')) === 'error') {
             throw new Error(`pug-to-html: ${owner} and ${filePath} both write ${htmlPath}`);
           }
+          collisions.add(htmlPath);
           if (!reportedCollisions.has(htmlPath)) {
-            reportedCollisions.add(htmlPath);
             logger.warn(pc.yellow(`pug-to-html: ${owner} and ${filePath} both write ${htmlPath}; the last one wins`));
           }
         }
@@ -300,6 +302,8 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
       });
     });
 
+    reportedCollisions.clear();
+    collisions.forEach((htmlPath) => reportedCollisions.add(htmlPath));
     return pages;
   };
 

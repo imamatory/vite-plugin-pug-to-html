@@ -49,6 +49,10 @@ export function validateInputEntry(name: string, entry: unknown): void {
     if (absolute !== undefined) {
       throw new Error(`pug-to-html: "input.${name}.${option}" must be relative to "base", got ${absolute}`);
     }
+    const climbing = toArray(globs).find((glob) => glob.replace(/^!/, '').split(/[\\/]/).includes('..'));
+    if (climbing !== undefined) {
+      throw new Error(`pug-to-html: "input.${name}.${option}" must stay inside "base", got ${climbing}`);
+    }
   }
   if (output !== undefined && output !== 'flatten' && output !== 'preserve' && typeof output !== 'function') {
     throw invalid();

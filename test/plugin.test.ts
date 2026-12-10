@@ -250,6 +250,11 @@ test('rejects invalid options', () => {
   assert.throws(() => loose({ ...base, input: { pages: { base: '/a', output: 'x' } } }), /"input.pages"/);
   assert.throws(() => loose({ ...base, input: { pages: { base: '/a', include: '/abs/*.pug' } } }), /relative/);
   assert.throws(() => loose({ ...base, input: { pages: { base: '/a', exclude: ['/abs/**'] } } }), /relative/);
+  assert.throws(() => loose({ ...base, input: { pages: { base: '/a', include: '../b/*.pug' } } }), /inside "base"/);
+  assert.throws(
+    () => loose({ ...base, input: { pages: { base: '/a', include: 'x/../../b/*.pug' } } }),
+    /inside "base"/,
+  );
   assert.throws(() => loose({ ...base, input: { pages: 1 } }), /"input.pages"/);
   assert.throws(() => loose({ ...base, input: { pages: { base: '/a', excludes: 'x/**' } } }), /unknown key "excludes"/);
   assert.throws(() => loose({ ...base, pugOptions: { filters: {} } }), /filters.*"filtersModule"/);
@@ -651,4 +656,37 @@ test('dev removes the old html when a page moves to another output path', async 
 
   assert.equal(existsSync(path.join(dest, 'pages/cabinet/news/create.html')), true);
   assert.equal(existsSync(old), false);
+});
+
+test('a collision that comes back is reported again', async () => {
+  writePages(1);
+  const plugin = createPlugin({ input: clashingInput() });
+  const warnings = captureWarnings(plugin, 'serve');
+  const handlers: Handlers = {};
+  await plugin.configureServer(fakeServer(handlers));
+  const collisions = () => warnings.filter((w) => w.includes('both write'));
+
+  const other = write('other/page0.pug', 'p other\n');
+  await handler(handlers, 'add')(other);
+  await handler(handlers, 'change')(other);
+  assert.equal(collisions().length, 1);
+
+  rmSync(other);
+  await handler(handlers, 'unlink')(other);
+  write('other/page0.pug', 'p other\n');
+  await handler(handlers, 'add')(other);
+  assert.equal(collisions().length, 2);
+});
+
+test('the orphan report skips node_modules', async () => {
+  writeWithOrphans();
+  write('node_modules/pkg/fixture.pug', 'p fixture\n');
+  const plugin = createPlugin({ workers: false, reportOrphans: { roots: [src] } });
+  const warnings = captureWarnings(plugin);
+
+  await runBuild(plugin);
+
+  const [report] = orphanWarnings(warnings);
+  assert.match(report ?? '', /_dead\.pug/);
+  assert.doesNotMatch(report ?? '', /fixture\.pug/);
 });

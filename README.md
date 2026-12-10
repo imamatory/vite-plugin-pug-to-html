@@ -102,7 +102,7 @@ pugToHtml({
 ```
 
 - `base`: the directory of the pages. A relative path resolves from the current directory.
-- `include`, `exclude`: globs relative to `base`. Absolute patterns throw.
+- `include`, `exclude`: globs relative to `base`. Absolute patterns and patterns with `..` throw.
 - `output`: the html path relative to `<dest>/<subfolder>`.
   - `'flatten'` (default): `<basename>.html`, as with a plain glob.
   - `'preserve'`: the path below `base`. `src/pages/cabinet/news/create.pug` becomes
@@ -144,6 +144,7 @@ pug-to-html: 2 pug files are not pages and no page uses them:
   live outside the pages folders, without changing `base`.
 - The pages and dependencies of all `input` entries count together: a partial used only by another entry is not
   an orphan.
+- `node_modules` folders are skipped.
 - Dev repeats the warning only when the list changes.
 
 ### Template params
@@ -280,10 +281,12 @@ Cannot read properties of undefined (reading 'property')
 - An `input` key that would place a file outside `dest` (for example `../x`) throws. So does an `output` function
   that returns a path outside `<dest>/<subfolder>`: the file could overwrite another entry's pages, and the dev
   server would never remove it.
-- Two pages with the same basename in one subfolder write the same html file. `**` globs flatten the directory
-  structure, so this is easy to miss. With `onCollision: 'error'` (the default in a build) it fails with both pug
-  paths. With `'warn'` (the default in dev) a warning is logged once and the last page wins. A collision in dev
-  with `'error'` is shown in the error overlay and fails the dev server start.
+- Two pages can map to the same html file: with the default `'flatten'` output, two pages with the same basename
+  in one subfolder (`**` globs flatten the directory structure, so this is easy to miss), and with an `output`
+  function, any two pages it names alike. With `onCollision: 'error'` (the default in a build) this fails with both
+  pug paths. With `'warn'` (the default in dev) the last page wins and a warning is logged once, until the
+  collision goes away; if it comes back, it is reported again. A collision in dev with `'error'` is shown in the
+  error overlay and fails the dev server start.
 - Templates run as code with full access to Node, in the build process. Compile trusted templates only.
 
 ## Performance
