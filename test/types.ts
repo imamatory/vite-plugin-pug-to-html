@@ -15,6 +15,7 @@ const plugin: Plugin = pugToHtmlPlugin({
   },
   workers: 'auto',
   onCollision: 'error',
+  ignoreUnderscore: false,
 });
 
 export const config: UserConfig = {

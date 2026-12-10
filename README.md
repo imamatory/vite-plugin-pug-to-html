@@ -77,7 +77,11 @@ export default {
 ```
 
 Every file matched by `input[subfolder]` becomes `<dest>/<subfolder>/<basename>.html`. Files that are only included
-or extended by pages (layouts, partials, mixins) must not match the globs.
+or extended by pages (layouts, partials, mixins) must not become pages. Either keep them out of the globs, or name
+them like Sass and Jekyll partials: files `_*.pug` and anything in a `_*/` folder are skipped, so
+`pages/cabinet/news/_form.pug` can live next to the page that includes it. Only the path below the glob's static
+part (or below `base`) counts, so a `_` folder above the project does not hide anything. Set
+`ignoreUnderscore: false` to compile those files as pages.
 
 ### Input with a base directory
 
@@ -118,6 +122,7 @@ pugToHtml({
 | `pugOptions`           | `object`                                    | `{}`              | See [Pug options](#pug-options)                                                                                            |
 | `workers`              | `'auto'`, `number` or `false`               | `'auto'`          | Worker threads used in a build                                                                                             |
 | `cacheDir`             | `string`                                    | Vite's `cacheDir` | Directory of the dev cache file `pug-cache.json`                                                                           |
+| `ignoreUnderscore`     | `boolean`                                   | `true`            | Skip files `_*.pug` and folders `_*/`                                                                                      |
 | `onCollision`          | `'error'` or `'warn'`                       | see below         | Two pages that write the same html file                                                                                    |
 
 Invalid options throw when the plugin is created, not during the build.

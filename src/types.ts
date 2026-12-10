@@ -69,4 +69,9 @@ export interface PugToHtmlOptions {
    * Default: `'error'` in a build, `'warn'` in dev.
    */
   onCollision?: 'error' | 'warn';
+  /**
+   * Files `_*.pug` and anything under a `_*` folder are partials, not pages. Only the path below the
+   * entry's `base` (or the static part of its glob) counts. Default: `true`.
+   */
+  ignoreUnderscore?: boolean;
 }

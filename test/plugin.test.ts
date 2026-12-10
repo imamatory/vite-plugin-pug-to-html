@@ -491,3 +491,45 @@ test('a relative base resolves from the cwd', async (t) => {
 
   assert.equal(existsSync(path.join(dest, 'pages/cabinet/news/create.html')), true);
 });
+
+const writeUnderscored = () => {
+  write('pages/index.pug', 'p index\n');
+  write('pages/_form.pug', 'p form\n');
+  write('pages/_parts/field.pug', 'p field\n');
+};
+
+test('files and folders starting with _ are not pages', async (t) => {
+  writeUnderscored();
+  await buildWith(t, { pages: path.join(src, 'pages/**/*.pug') });
+  assert.equal(existsSync(path.join(dest, 'pages/index.html')), true);
+  assert.equal(existsSync(path.join(dest, 'pages/_form.html')), false);
+  assert.equal(existsSync(path.join(dest, 'pages/field.html')), false);
+
+  rmSync(dest, { recursive: true, force: true });
+  await buildWith(t, { pages: { base: path.join(src, 'pages'), output: 'preserve' } });
+  assert.equal(existsSync(path.join(dest, 'pages/index.html')), true);
+  assert.equal(existsSync(path.join(dest, 'pages/_form.html')), false);
+  assert.equal(existsSync(path.join(dest, 'pages/_parts/field.html')), false);
+});
+
+test('a _ folder above the glob does not hide pages', async (t) => {
+  src = path.join(root, '_work/src');
+  write('pages/index.pug', 'p index\n');
+  await buildWith(t, { pages: path.join(src, 'pages/*.pug') });
+  assert.equal(existsSync(path.join(dest, 'pages/index.html')), true);
+
+  rmSync(dest, { recursive: true, force: true });
+  await buildWith(t, { pages: { base: path.join(src, 'pages') } });
+  assert.equal(existsSync(path.join(dest, 'pages/index.html')), true);
+});
+
+test('ignoreUnderscore: false compiles _ files', async (t) => {
+  silenceConsole(t);
+  writeUnderscored();
+  await runBuild(
+    createPlugin({ workers: false, ignoreUnderscore: false, input: { pages: path.join(src, 'pages/**/*.pug') } }),
+  );
+
+  assert.equal(existsSync(path.join(dest, 'pages/_form.html')), true);
+  assert.equal(existsSync(path.join(dest, 'pages/field.html')), true);
+});

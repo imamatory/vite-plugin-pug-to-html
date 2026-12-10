@@ -16,6 +16,7 @@
 // - `workers`: `'auto'` (default), a number of worker threads, or `false` to compile on the main
 //   thread.
 // - `cacheDir`: directory of the dev cache. Default: Vite's `cacheDir`.
+// - `ignoreUnderscore`: files `_*.pug` and folders `_*/` are not pages. Default: `true`.
 // - `onCollision`: `'error'` or `'warn'` when two pages write the same html file. Default: `'error'`
 //   in a build, `'warn'` in dev.
 //
@@ -134,6 +135,7 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
     workers = 'auto',
     cacheDir,
     onCollision,
+    ignoreUnderscore = true,
   } = options ?? {};
   if (!input || typeof input !== 'object') {
     throw new Error(`pug-to-html: "input" must be an object, got ${typeof input}`);
@@ -257,7 +259,7 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
     const owners = new Map<string, string>();
 
     Object.entries(input).forEach(([subfolder, entry]) => {
-      const found = findPages(entry);
+      const found = findPages(entry, { ignoreUnderscore });
       globResults[subfolder] = found.map((page) => page.filePath);
       const subfolderDir = path.resolve(destRoot, subfolder);
 

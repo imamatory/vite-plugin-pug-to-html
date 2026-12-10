@@ -49,16 +49,41 @@ export function validateInputEntry(name: string, entry: unknown): void {
   }
 }
 
+/** Absolute directories the entry's pages are found under: `base`, or the static base of each glob. */
+function entryRoots(entry: InputEntry): string[] {
+  if (isObjectEntry(entry)) return [path.resolve(entry.base)];
+  const bases = fg.generateTasks(toArray(entry)).map((task) => path.resolve(task.base));
+  return [...new Set(bases)];
+}
+
+// `_form.pug` and `_parts/field.pug` are partials. Only the part of the path below the root counts, so
+// a `_` folder above the project does not hide its pages.
+const isUnderscored = (filePath: string, roots: string[]): boolean => {
+  const absolute = path.resolve(filePath);
+  const root = roots
+    .filter((dir) => absolute.startsWith(dir + path.sep))
+    .reduce<string | undefined>((longest, dir) => (longest && longest.length >= dir.length ? longest : dir), undefined);
+  const below = root === undefined ? path.basename(absolute) : path.relative(root, absolute);
+  return below.split(path.sep).some((segment) => segment.startsWith('_'));
+};
+
 const htmlName = (file: string) => `${path.basename(file, '.pug')}.html`;
 
-export function findPages(entry: InputEntry): FoundPage[] {
+export function findPages(entry: InputEntry, { ignoreUnderscore }: { ignoreUnderscore: boolean }): FoundPage[] {
+  const roots = entryRoots(entry);
+  const isPage = (filePath: string) => !ignoreUnderscore || !isUnderscored(filePath, roots);
+
   if (!isObjectEntry(entry)) {
-    return fg.globSync(entry).map((filePath) => ({ filePath, relOutput: htmlName(filePath) }));
+    return fg
+      .globSync(entry)
+      .filter(isPage)
+      .map((filePath) => ({ filePath, relOutput: htmlName(filePath) }));
   }
 
   const base = path.resolve(entry.base);
   const files = fg
     .globSync(toArray(entry.include ?? '**/*.pug'), { cwd: base, ignore: toArray(entry.exclude), absolute: true })
+    .filter(isPage)
     .sort();
   const output = entry.output ?? 'flatten';
 
