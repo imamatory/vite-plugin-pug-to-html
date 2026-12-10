@@ -251,6 +251,7 @@ test('rejects invalid options', () => {
   assert.throws(() => loose({ ...base, input: { pages: { base: '/a', include: '/abs/*.pug' } } }), /relative/);
   assert.throws(() => loose({ ...base, input: { pages: { base: '/a', exclude: ['/abs/**'] } } }), /relative/);
   assert.throws(() => loose({ ...base, input: { pages: 1 } }), /"input.pages"/);
+  assert.throws(() => loose({ ...base, input: { pages: { base: '/a', excludes: 'x/**' } } }), /unknown key "excludes"/);
   assert.throws(() => loose({ ...base, pugOptions: { filters: {} } }), /filters.*"filtersModule"/);
   assert.throws(() => loose({ ...base, filtersModule: 'relative.js' }), /"filtersModule" must be an absolute/);
   assert.throws(() => loose({ ...base, templateParamsModule: 'relative.js' }), /absolute path/);

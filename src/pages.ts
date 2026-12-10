@@ -31,6 +31,12 @@ export function validateInputEntry(name: string, entry: unknown): void {
   if (isGlobList(entry)) return;
   if (!entry || typeof entry !== 'object') throw invalid();
 
+  const unknown = Object.keys(entry).find((key) => !['base', 'include', 'exclude', 'output'].includes(key));
+  if (unknown !== undefined) {
+    throw new Error(
+      `pug-to-html: "input.${name}" has an unknown key "${unknown}" (allowed: base, include, exclude, output)`,
+    );
+  }
   const { base, include, exclude, output } = entry as Partial<PugToHtmlInput>;
   if (typeof base !== 'string' || base === '') throw invalid();
   for (const [option, globs] of [
