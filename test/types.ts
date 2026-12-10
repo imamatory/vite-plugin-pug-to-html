@@ -16,6 +16,7 @@ const plugin: Plugin = pugToHtmlPlugin({
   workers: 'auto',
   onCollision: 'error',
   ignoreUnderscore: false,
+  reportOrphans: { roots: ['/abs/src'] },
 });
 
 export const config: UserConfig = {
@@ -45,3 +46,5 @@ pugToHtmlPlugin({
 pugToHtmlPlugin({ input: { pages: { base: 'src', output: 'keep' } }, dest: 'dist' });
 // @ts-expect-error an object entry needs `base`
 pugToHtmlPlugin({ input: { pages: { include: '*.pug' } }, dest: 'dist' });
+// @ts-expect-error `reportOrphans` takes a boolean or { roots }
+pugToHtmlPlugin({ input: {}, dest: 'dist', reportOrphans: ['/abs/src'] });

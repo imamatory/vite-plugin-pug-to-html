@@ -245,6 +245,7 @@ test('rejects invalid options', () => {
   assert.throws(() => loose({ input: {} }), /"dest"/);
   assert.throws(() => loose({ ...base, workers: -1 }), /"workers"/);
   assert.throws(() => loose({ ...base, onCollision: 'x' }), /"onCollision"/);
+  assert.throws(() => loose({ ...base, reportOrphans: ['/a'] }), /"reportOrphans"/);
   assert.throws(() => loose({ ...base, input: { pages: {} } }), /"input.pages"/);
   assert.throws(() => loose({ ...base, input: { pages: { base: '/a', output: 'x' } } }), /"input.pages"/);
   assert.throws(() => loose({ ...base, input: { pages: { base: '/a', include: '/abs/*.pug' } } }), /relative/);
@@ -532,4 +533,108 @@ test('ignoreUnderscore: false compiles _ files', async (t) => {
 
   assert.equal(existsSync(path.join(dest, 'pages/_form.html')), true);
   assert.equal(existsSync(path.join(dest, 'pages/field.html')), true);
+});
+
+const writeWithOrphans = () => {
+  writePages(2);
+  write('pages/_dead.pug', 'p dead\n');
+  write('dead-layout.pug', 'block content\n');
+};
+
+const captureWarnings = (plugin: TestPlugin, command: 'build' | 'serve' = 'build') => {
+  const warnings: string[] = [];
+  plugin.configResolved({
+    command,
+    cacheDir: path.join(root, 'cache'),
+    logger: { info: () => {}, warn: (m) => void warnings.push(m), error: () => {} },
+  });
+  return warnings;
+};
+
+const orphanWarnings = (warnings: string[]) => warnings.filter((w) => w.includes('no page uses'));
+
+test('build reports pug files no page uses', async () => {
+  writeWithOrphans();
+  const plugin = createPlugin({ workers: false, reportOrphans: { roots: [src] } });
+  const warnings = captureWarnings(plugin);
+
+  await runBuild(plugin);
+
+  const [report, ...rest] = orphanWarnings(warnings);
+  assert.equal(rest.length, 0);
+  assert.match(report ?? '', /_dead\.pug/);
+  assert.match(report ?? '', /dead-layout\.pug/);
+  assert.doesNotMatch(report ?? '', /[^-]layout\.pug|header\.pug|page0/);
+});
+
+test("reportOrphans: true scans the entries' roots", async () => {
+  writeWithOrphans();
+  const plugin = createPlugin({ reportOrphans: true });
+  const warnings = captureWarnings(plugin);
+
+  await runBuild(plugin);
+
+  const [report] = orphanWarnings(warnings);
+  assert.match(report ?? '', /_dead\.pug/);
+  assert.doesNotMatch(report ?? '', /dead-layout\.pug/);
+});
+
+test('a partial used by another entry is not an orphan', async () => {
+  writePages(1);
+  write('partials/amp-only.pug', 'p amp\n');
+  write('amp/a.pug', 'include ../partials/amp-only\n');
+  write('dead.pug', 'p dead\n');
+  const plugin = createPlugin({
+    workers: false,
+    input: { pages: path.join(src, 'pages/*.pug'), amp: path.join(src, 'amp/*.pug') },
+    reportOrphans: { roots: [src] },
+  });
+  const warnings = captureWarnings(plugin);
+
+  await runBuild(plugin);
+
+  const [report] = orphanWarnings(warnings);
+  assert.match(report ?? '', /dead\.pug/);
+  assert.doesNotMatch(report ?? '', /amp-only/);
+});
+
+test('dev reports orphans once until the list changes', async () => {
+  writeWithOrphans();
+  const plugin = createPlugin({ reportOrphans: true });
+  const warnings = captureWarnings(plugin, 'serve');
+  const handlers: Handlers = {};
+  await plugin.configureServer(fakeServer(handlers));
+  assert.equal(orphanWarnings(warnings).length, 1);
+
+  const page = path.join(src, 'pages/page0.pug');
+  await handler(handlers, 'change')(page);
+  assert.equal(orphanWarnings(warnings).length, 1);
+
+  const added = write('pages/_more.pug', 'p more\n');
+  await handler(handlers, 'add')(added);
+  assert.equal(orphanWarnings(warnings).length, 2);
+  assert.match(orphanWarnings(warnings)[1] ?? '', /_more\.pug/);
+});
+
+test('no orphan report without the option', async () => {
+  writeWithOrphans();
+  const plugin = createPlugin({ workers: false });
+  const warnings = captureWarnings(plugin);
+
+  await runBuild(plugin);
+
+  assert.equal(orphanWarnings(warnings).length, 0);
+});
+
+test("dev watches the entries' roots", async () => {
+  // Only a subfolder holds pages, so a sibling subfolder created later is seen only through the root.
+  write('pages/cabinet/index.pug', 'p cabinet\n');
+  const plugin = createPlugin({ input: { pages: { base: path.join(src, 'pages') } } });
+  plugin.configResolved({ command: 'serve', cacheDir: path.join(root, 'cache') });
+  const watched: string[] = [];
+  const server = { ...fakeServer({}), watcher: { add: (dir: string) => void watched.push(dir), on: () => {} } };
+
+  await plugin.configureServer(server);
+
+  assert.ok(watched.includes(path.join(src, 'pages')));
 });

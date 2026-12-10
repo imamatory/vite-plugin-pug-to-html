@@ -123,9 +123,28 @@ pugToHtml({
 | `workers`              | `'auto'`, `number` or `false`               | `'auto'`          | Worker threads used in a build                                                                                             |
 | `cacheDir`             | `string`                                    | Vite's `cacheDir` | Directory of the dev cache file `pug-cache.json`                                                                           |
 | `ignoreUnderscore`     | `boolean`                                   | `true`            | Skip files `_*.pug` and folders `_*/`                                                                                      |
+| `reportOrphans`        | `boolean` or `{ roots: string[] }`          | `false`           | See [Orphan report](#orphan-report)                                                                                        |
 | `onCollision`          | `'error'` or `'warn'`                       | see below         | Two pages that write the same html file                                                                                    |
 
 Invalid options throw when the plugin is created, not during the build.
+
+### Orphan report
+
+With `reportOrphans`, every build and every dev compile warns about `.pug` files that are not pages and that no
+page includes or extends: forgotten partials and dead templates.
+
+```text
+pug-to-html: 2 pug files are not pages and no page uses them:
+  src/pages/cabinet/_old-form.pug
+  src/layouts/legacy.pug
+```
+
+- `true` scans the roots of `input`: each `base`, and the static part of each glob.
+- `{ roots: [path.resolve('src')] }` scans these directories instead. Use it to include layouts and components that
+  live outside the pages folders, without changing `base`.
+- The pages and dependencies of all `input` entries count together: a partial used only by another entry is not
+  an orphan.
+- Dev repeats the warning only when the list changes.
 
 ### Template params
 
@@ -208,7 +227,8 @@ Details:
 - `configureServer` compiles on the main thread, before the server starts.
 - Only stale pages are compiled. A page is fresh when its html exists in `dest` and the mtime of the page and of
   every file it includes or extends equals the mtime recorded in `<cacheDir>/pug-cache.json`.
-- The directories of all pages and of their dependencies are watched. Any added, changed or removed `.pug` file
+- The roots of `input` (and of `reportOrphans`) are watched recursively, as are the directories of all pages and of
+  their dependencies, so a folder created while the server runs is seen too. Any added, changed or removed `.pug` file
   triggers a compile of the stale pages and a full page reload.
 - A page that is removed, or no longer matched by `input`, has its html removed from `dest`. This also happens
   when the dev server starts, for pages removed while it was stopped. Only html files recorded in the dev cache

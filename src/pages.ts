@@ -50,7 +50,7 @@ export function validateInputEntry(name: string, entry: unknown): void {
 }
 
 /** Absolute directories the entry's pages are found under: `base`, or the static base of each glob. */
-function entryRoots(entry: InputEntry): string[] {
+export function entryRoots(entry: InputEntry): string[] {
   if (isObjectEntry(entry)) return [path.resolve(entry.base)];
   const bases = fg.generateTasks(toArray(entry)).map((task) => path.resolve(task.base));
   return [...new Set(bases)];

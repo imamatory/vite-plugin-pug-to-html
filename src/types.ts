@@ -74,4 +74,10 @@ export interface PugToHtmlOptions {
    * entry's `base` (or the static part of its glob) counts. Default: `true`.
    */
   ignoreUnderscore?: boolean;
+  /**
+   * Warn about `.pug` files that are not pages and that no page includes or extends. `true` scans the
+   * roots of `input`; `{ roots }` scans these directories instead, e.g. one that also holds the layouts.
+   * Default: `false`.
+   */
+  reportOrphans?: boolean | { roots: string[] };
 }
