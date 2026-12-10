@@ -244,6 +244,7 @@ test('rejects invalid options', () => {
   assert.throws(() => loose({ dest: '/tmp/x' }), /"input"/);
   assert.throws(() => loose({ input: {} }), /"dest"/);
   assert.throws(() => loose({ ...base, workers: -1 }), /"workers"/);
+  assert.throws(() => loose({ ...base, onCollision: 'x' }), /"onCollision"/);
   assert.throws(() => loose({ ...base, pugOptions: { filters: {} } }), /filters.*"filtersModule"/);
   assert.throws(() => loose({ ...base, filtersModule: 'relative.js' }), /"filtersModule" must be an absolute/);
   assert.throws(() => loose({ ...base, templateParamsModule: 'relative.js' }), /absolute path/);
@@ -287,10 +288,10 @@ test('dev compiles only the pages whose sources changed', async () => {
   assert.ok(sent[1]?.err.message.includes(source));
 });
 
-const startDevServer = async (plugin: TestPlugin): Promise<Handlers> => {
+const startDevServer = async (plugin: TestPlugin, send: (message: unknown) => void = () => {}): Promise<Handlers> => {
   plugin.configResolved({ command: 'serve', cacheDir: path.join(root, 'cache') });
   const handlers: Handlers = {};
-  await plugin.configureServer(fakeServer(handlers));
+  await plugin.configureServer(fakeServer(handlers, send));
   return handlers;
 };
 
@@ -344,6 +345,7 @@ test('two pages that write the same html file are reported once', async (t) => {
   const warnings: string[] = [];
   const plugin = createPlugin({
     workers: false,
+    onCollision: 'warn',
     input: { pages: [path.join(src, 'pages/*.pug'), path.join(src, 'other/*.pug')] },
   });
   plugin.configResolved({
@@ -357,4 +359,53 @@ test('two pages that write the same html file are reported once', async (t) => {
 
   assert.equal(warnings.length, 1);
   assert.match(warnings[0] ?? '', /both write .*page0\.html/);
+});
+
+const clashingInput = () => ({ pages: [path.join(src, 'pages/*.pug'), path.join(src, 'other/*.pug')] });
+
+test('a collision fails the build by default', async (t) => {
+  silenceConsole(t);
+  writePages(1);
+  write('other/page0.pug', 'p other\n');
+  const plugin = createPlugin({ workers: false, input: clashingInput() });
+
+  await assert.rejects(runBuild(plugin), /both write .*page0\.html/);
+});
+
+test('a collision only warns in dev by default', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  writePages(1);
+  write('other/page0.pug', 'p other\n');
+
+  await startDevServer(createPlugin({ input: clashingInput() }));
+
+  assert.equal(existsSync(path.join(dest, 'pages/page0.html')), true);
+});
+
+test("onCollision: 'error' fails the dev start", async () => {
+  writePages(1);
+  write('other/page0.pug', 'p other\n');
+
+  await assert.rejects(
+    startDevServer(createPlugin({ input: clashingInput(), onCollision: 'error' })),
+    /both write .*page0\.html/,
+  );
+});
+
+test("a collision created in dev with onCollision: 'error' is shown in the overlay and clears after the fix", async () => {
+  writePages(1);
+  const sent: any[] = [];
+  const handlers = await startDevServer(createPlugin({ input: clashingInput(), onCollision: 'error' }), (m) =>
+    sent.push(m),
+  );
+
+  const other = write('other/page0.pug', 'p other\n');
+  await handler(handlers, 'add')(other);
+  assert.equal(sent[0]?.type, 'error');
+  assert.match(sent[0]?.err.message, /both write .*page0\.html/);
+
+  rmSync(other);
+  await handler(handlers, 'unlink')(other);
+  assert.deepEqual(sent[1], { type: 'full-reload' });
+  assert.match(readFileSync(path.join(dest, 'pages/page0.html'), 'utf8'), /page 0 X/);
 });

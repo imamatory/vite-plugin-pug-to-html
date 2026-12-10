@@ -14,6 +14,7 @@ const plugin: Plugin = pugToHtmlPlugin({
     filterOptions: { md: { html: true } },
   },
   workers: 'auto',
+  onCollision: 'error',
 });
 
 export const config: UserConfig = {
@@ -29,3 +30,5 @@ pugToHtmlPlugin({ input: {} });
 pugToHtmlPlugin({ input: {}, dest: 'dist', pugOptions: { filters: {} } });
 // @ts-expect-error `workers` takes 'auto', a number or false
 pugToHtmlPlugin({ input: {}, dest: 'dist', workers: true });
+// @ts-expect-error `onCollision` takes 'error' or 'warn'
+pugToHtmlPlugin({ input: {}, dest: 'dist', onCollision: 'ignore' });

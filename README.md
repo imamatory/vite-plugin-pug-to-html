@@ -91,6 +91,7 @@ or extended by pages (layouts, partials, mixins) must not match the globs.
 | `pugOptions`           | `object`                           | `{}`              | See [Pug options](#pug-options)                           |
 | `workers`              | `'auto'`, `number` or `false`      | `'auto'`          | Worker threads used in a build                            |
 | `cacheDir`             | `string`                           | Vite's `cacheDir` | Directory of the dev cache file `pug-cache.json`          |
+| `onCollision`          | `'error'` or `'warn'`              | see below         | Two pages that write the same html file                   |
 
 Invalid options throw when the plugin is created, not during the build.
 
@@ -224,8 +225,10 @@ Cannot read properties of undefined (reading 'property')
 ## Safety
 
 - An `input` key that would place a file outside `dest` (for example `../x`) throws.
-- Two pages with the same basename in one subfolder write the same html file. The last one wins and a warning is
-  logged once. `**` globs flatten the directory structure, so keep basenames unique.
+- Two pages with the same basename in one subfolder write the same html file. `**` globs flatten the directory
+  structure, so this is easy to miss. With `onCollision: 'error'` (the default in a build) it fails with both pug
+  paths. With `'warn'` (the default in dev) a warning is logged once and the last page wins. A collision in dev
+  with `'error'` is shown in the error overlay and fails the dev server start.
 - Templates run as code with full access to Node, in the build process. Compile trusted templates only.
 
 ## Performance

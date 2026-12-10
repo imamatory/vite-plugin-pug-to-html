@@ -14,6 +14,8 @@
 // - `workers`: `'auto'` (default), a number of worker threads, or `false` to compile on the main
 //   thread.
 // - `cacheDir`: directory of the dev cache. Default: Vite's `cacheDir`.
+// - `onCollision`: `'error'` or `'warn'` when two pages write the same html file. Default: `'error'`
+//   in a build, `'warn'` in dev.
 //
 // Build: pages are compiled in worker threads from `buildStart`, while the bundler works, and are
 // written in `closeBundle`. They cannot be written earlier: `vite:prepare-out-dir` empties
@@ -129,6 +131,7 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
     pugOptions = {},
     workers = 'auto',
     cacheDir,
+    onCollision,
   } = options ?? {};
   if (!input || typeof input !== 'object') {
     throw new Error(`pug-to-html: "input" must be an object, got ${typeof input}`);
@@ -138,6 +141,9 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
   }
   if (workers !== 'auto' && workers !== false && !(Number.isInteger(workers) && workers >= 0)) {
     throw new Error(`pug-to-html: "workers" must be 'auto', false or a non-negative integer, got ${workers}`);
+  }
+  if (onCollision !== undefined && onCollision !== 'error' && onCollision !== 'warn') {
+    throw new Error(`pug-to-html: "onCollision" must be 'error' or 'warn', got ${String(onCollision)}`);
   }
   validatePugOptions(pugOptions);
   const templateParamsSpec = resolveTemplateParamsSpec(templateParams, templateParamsModule);
@@ -257,9 +263,14 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
           throw new Error(`pug-to-html: output of ${filePath} is outside "dest": ${htmlPath}`);
         }
         const owner = owners.get(htmlPath);
-        if (owner !== undefined && owner !== filePath && !reportedCollisions.has(htmlPath)) {
-          reportedCollisions.add(htmlPath);
-          logger.warn(pc.yellow(`pug-to-html: ${owner} and ${filePath} both write ${htmlPath}; the last one wins`));
+        if (owner !== undefined && owner !== filePath) {
+          if ((onCollision ?? (isBuild ? 'error' : 'warn')) === 'error') {
+            throw new Error(`pug-to-html: ${owner} and ${filePath} both write ${htmlPath}`);
+          }
+          if (!reportedCollisions.has(htmlPath)) {
+            reportedCollisions.add(htmlPath);
+            logger.warn(pc.yellow(`pug-to-html: ${owner} and ${filePath} both write ${htmlPath}; the last one wins`));
+          }
         }
         owners.set(htmlPath, filePath);
         pages.push({ filePath, htmlPath });

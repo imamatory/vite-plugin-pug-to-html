@@ -48,4 +48,9 @@ export interface PugToHtmlOptions {
   workers?: 'auto' | number | false;
   /** Directory of the dev cache file `pug-cache.json`. Default: Vite's `cacheDir`. */
   cacheDir?: string;
+  /**
+   * Two pages that write the same html file: `'error'` throws, `'warn'` logs once and the last page wins.
+   * Default: `'error'` in a build, `'warn'` in dev.
+   */
+  onCollision?: 'error' | 'warn';
 }
