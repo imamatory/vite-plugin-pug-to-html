@@ -1,7 +1,9 @@
 // Vite plugin: compiles standalone pug pages to html files in `dest`.
 //
 // Options:
-// - `input`: `{ [subfolder]: glob }`. Every matched file becomes `<dest>/<subfolder>/<name>.html`.
+// - `input`: `{ [subfolder]: glob | glob[] | { base, include, exclude, output } }`. By default every
+//   matched file becomes `<dest>/<subfolder>/<name>.html`; `output: 'preserve'` keeps the folders below
+//   `base`.
 // - `dest`: output directory.
 // - `templateParams`: object passed to every template.
 // - `templateParamsModule`: absolute path of a module that exports the params, or
@@ -14,6 +16,11 @@
 // - `workers`: `'auto'` (default), a number of worker threads, or `false` to compile on the main
 //   thread.
 // - `cacheDir`: directory of the dev cache. Default: Vite's `cacheDir`.
+// - `ignoreUnderscore`: files `_*.pug` and folders `_*/` are not pages. Default: `true`.
+// - `reportOrphans`: `true` or `{ roots }`: warn about pug files that are not pages and that no page
+//   includes or extends.
+// - `onCollision`: `'error'` or `'warn'` when two pages write the same html file. Default: `'error'`
+//   in a build, `'warn'` in dev.
 //
 // Build: pages are compiled in worker threads from `buildStart`, while the bundler works, and are
 // written in `closeBundle`. They cannot be written earlier: `vite:prepare-out-dir` empties
@@ -26,13 +33,14 @@ import path from 'path';
 import type { Plugin, ResolvedConfig, ViteDevServer } from 'vite';
 import { createCompiler, loadModuleSpec, validatePugOptions } from './compiler.js';
 import type { ModuleSpec, RenderResult } from './compiler.js';
+import { findOrphans } from './orphans.js';
+import { entryRoots, findPages, validateInputEntry } from './pages.js';
 import { CompileCancelledError, compileInWorkers } from './pool.js';
 import type { PugToHtmlModule, PugToHtmlOptions } from './types.js';
 
-export type { PugToHtmlModule, PugToHtmlOptions, PugToHtmlPugOptions } from './types.js';
+export type { PugToHtmlInput, PugToHtmlModule, PugToHtmlOptions, PugToHtmlPugOptions } from './types.js';
 
 const require = createRequire(import.meta.url);
-const { globSync } = require('fast-glob') as typeof import('fast-glob');
 const pc = require('picocolors') as typeof import('picocolors');
 
 // Used until `configResolved` provides Vite's logger, e.g. when the hooks are called directly.
@@ -129,15 +137,26 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
     pugOptions = {},
     workers = 'auto',
     cacheDir,
+    onCollision,
+    ignoreUnderscore = true,
+    reportOrphans = false,
   } = options ?? {};
   if (!input || typeof input !== 'object') {
     throw new Error(`pug-to-html: "input" must be an object, got ${typeof input}`);
   }
+  Object.entries(input).forEach(([subfolder, entry]) => validateInputEntry(subfolder, entry));
   if (!dest) {
     throw new Error('pug-to-html: "dest" is required');
   }
   if (workers !== 'auto' && workers !== false && !(Number.isInteger(workers) && workers >= 0)) {
     throw new Error(`pug-to-html: "workers" must be 'auto', false or a non-negative integer, got ${workers}`);
+  }
+  if (onCollision !== undefined && onCollision !== 'error' && onCollision !== 'warn') {
+    throw new Error(`pug-to-html: "onCollision" must be 'error' or 'warn', got ${String(onCollision)}`);
+  }
+  const isRootList = (value: unknown) => Array.isArray(value) && value.every((root) => typeof root === 'string');
+  if (typeof reportOrphans !== 'boolean' && !(reportOrphans && isRootList(reportOrphans.roots))) {
+    throw new Error('pug-to-html: "reportOrphans" must be a boolean or { roots: string[] }');
   }
   validatePugOptions(pugOptions);
   const templateParamsSpec = resolveTemplateParamsSpec(templateParams, templateParamsModule);
@@ -147,8 +166,9 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
   const destRoot = path.resolve(dest);
   const globResults: Record<string, string[]> = {};
   const writtenFiles: string[] = [];
-  // html paths written by two pages, already reported: warn once, not on every dev recompile.
-  const reportedCollisions = new Set();
+  // html paths written by two pages at the last collect, already reported: warn once, not on every
+  // dev recompile. A collision that goes away and comes back is reported again.
+  const reportedCollisions = new Set<string>();
   let isBuild = false;
   let viteCacheDir: string | undefined;
   let logger: Logger = consoleLogger;
@@ -246,26 +266,44 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
   const collectPages = (): Page[] => {
     const pages: Page[] = [];
     const owners = new Map<string, string>();
+    const collisions = new Set<string>();
 
-    Object.entries(input).forEach(([subfolder, pattern]) => {
-      const files = globSync(pattern);
-      globResults[subfolder] = files;
+    Object.entries(input).forEach(([subfolder, entry]) => {
+      const found = findPages(entry, { ignoreUnderscore });
+      globResults[subfolder] = found.map((page) => page.filePath);
+      const subfolderDir = path.resolve(destRoot, subfolder);
 
-      files.forEach((filePath) => {
-        const htmlPath = path.resolve(destRoot, subfolder, `${path.basename(filePath, '.pug')}.html`);
+      found.forEach(({ filePath, relOutput }) => {
+        if (typeof relOutput !== 'string' || relOutput === '') {
+          throw new Error(`pug-to-html: the output path of ${filePath} is empty`);
+        }
+        if (path.isAbsolute(relOutput)) {
+          throw new Error(`pug-to-html: the output path of ${filePath} must be relative, got ${relOutput}`);
+        }
+        const htmlPath = path.resolve(subfolderDir, relOutput);
         if (!htmlPath.startsWith(destRoot + path.sep)) {
           throw new Error(`pug-to-html: output of ${filePath} is outside "dest": ${htmlPath}`);
         }
+        if (!htmlPath.startsWith(subfolderDir + path.sep)) {
+          throw new Error(`pug-to-html: output of ${filePath} is outside ${subfolderDir}: ${htmlPath}`);
+        }
         const owner = owners.get(htmlPath);
-        if (owner !== undefined && owner !== filePath && !reportedCollisions.has(htmlPath)) {
-          reportedCollisions.add(htmlPath);
-          logger.warn(pc.yellow(`pug-to-html: ${owner} and ${filePath} both write ${htmlPath}; the last one wins`));
+        if (owner !== undefined && owner !== filePath) {
+          if ((onCollision ?? (isBuild ? 'error' : 'warn')) === 'error') {
+            throw new Error(`pug-to-html: ${owner} and ${filePath} both write ${htmlPath}`);
+          }
+          collisions.add(htmlPath);
+          if (!reportedCollisions.has(htmlPath)) {
+            logger.warn(pc.yellow(`pug-to-html: ${owner} and ${filePath} both write ${htmlPath}; the last one wins`));
+          }
         }
         owners.set(htmlPath, filePath);
         pages.push({ filePath, htmlPath });
       });
     });
 
+    reportedCollisions.clear();
+    collisions.forEach((htmlPath) => reportedCollisions.add(htmlPath));
     return pages;
   };
 
@@ -287,7 +325,8 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
   // recorded in the cache are removed, and only inside this plugin's output folders: another plugin
   // instance can share the cache file. When a current page writes the same html file, its html is
   // now missing, so `compileStale` writes it again instead of keeping the removed page's content.
-  // Returns whether the cache changed.
+  // A page whose html path changed (e.g. `output: 'flatten'` → `'preserve'`) has its old html removed
+  // the same way, unless a current page writes that path. Returns whether the cache changed.
   const removeGonePages = (pages: Page[], cache: PugCache): boolean => {
     const pageFiles = new Set(pages.map((page) => page.filePath));
     const outputDirs = Object.keys(input).map((subfolder) => path.resolve(destRoot, subfolder) + path.sep);
@@ -297,12 +336,43 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
       (filePath) => !pageFiles.has(filePath) && isOwnOutput(cache.files[filePath]?.output),
     );
 
-    gone.forEach((filePath) => {
+    const currentOutputs = new Set(pages.map((page) => page.htmlPath));
+    const moved = pages
+      .map((page) => page.filePath)
+      .filter((filePath) => {
+        const output = cache.files[filePath]?.output;
+        return isOwnOutput(output) && !currentOutputs.has(output as string);
+      });
+
+    [...gone, ...moved].forEach((filePath) => {
       const output = cache.files[filePath]?.output;
       if (output) rmSync(output, { force: true });
       delete cache.files[filePath];
     });
-    return gone.length > 0;
+    return gone.length + moved.length > 0;
+  };
+
+  const inputRoots = () => [...new Set(Object.values(input).flatMap((entry) => entryRoots(entry)))];
+
+  const orphanRoots = (): string[] => {
+    if (reportOrphans === false) return [];
+    if (reportOrphans === true) return inputRoots();
+    return reportOrphans.roots.map((root) => path.resolve(root));
+  };
+
+  // The last dev report, so an unchanged list is not repeated on every recompile.
+  let lastOrphanReport = '';
+
+  // `used`: the pages of every entry and the files they include or extend.
+  const logOrphans = (used: Iterable<string>) => {
+    if (reportOrphans === false) return;
+    const orphans = findOrphans(orphanRoots(), new Set([...used].map((file) => path.resolve(file))));
+    const report = orphans.join('\n');
+    if (report === lastOrphanReport) return;
+    lastOrphanReport = report;
+    if (orphans.length === 0) return;
+    const list = orphans.map((file) => `  ${path.relative(process.cwd(), file)}`).join('\n');
+    logger.warn(pc.yellow(`pug-to-html: ${orphans.length} pug files are not pages and no page uses them:\n${list}`));
   };
 
   // Dev: compile on the main thread the pages whose html is missing or older than its sources.
@@ -319,6 +389,7 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
         if (isCacheFresh(page.htmlPath, cache.files[page.filePath])) return;
         writePage(page, compiler.render(page.filePath), cache);
       });
+      logOrphans(pages.flatMap((page) => [page.filePath, ...(cache.files[page.filePath]?.dependencies ?? [])]));
     } finally {
       if (cacheChanged || writtenFiles.length > 0) writeCache(cache);
     }
@@ -374,6 +445,8 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
     job.pages.forEach((page, index) => writePage(page, results[index] as RenderResult, cache));
     // Lets the next dev start skip the pages this build has just written.
     if (writtenFiles.length > 0) writeCache(cache);
+    lastOrphanReport = '';
+    logOrphans(job.pages.flatMap((page, index) => [page.filePath, ...(results[index]?.dependencies ?? [])]));
 
     const seconds = (from: number, to = performance.now()) => `${((to - from) / 1000).toFixed(2)}s`;
     logBuildOutput(
@@ -384,7 +457,8 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
   };
 
   const collectWatchedDirs = () => {
-    const dirs = new Set<string>();
+    // The roots, watched recursively: a folder created under them later is seen too.
+    const dirs = new Set<string>([...inputRoots(), ...orphanRoots()]);
 
     Object.values(globResults).forEach((files) => {
       files.forEach((f) => dirs.add(path.dirname(f)));

@@ -244,6 +244,19 @@ test('rejects invalid options', () => {
   assert.throws(() => loose({ dest: '/tmp/x' }), /"input"/);
   assert.throws(() => loose({ input: {} }), /"dest"/);
   assert.throws(() => loose({ ...base, workers: -1 }), /"workers"/);
+  assert.throws(() => loose({ ...base, onCollision: 'x' }), /"onCollision"/);
+  assert.throws(() => loose({ ...base, reportOrphans: ['/a'] }), /"reportOrphans"/);
+  assert.throws(() => loose({ ...base, input: { pages: {} } }), /"input.pages"/);
+  assert.throws(() => loose({ ...base, input: { pages: { base: '/a', output: 'x' } } }), /"input.pages"/);
+  assert.throws(() => loose({ ...base, input: { pages: { base: '/a', include: '/abs/*.pug' } } }), /relative/);
+  assert.throws(() => loose({ ...base, input: { pages: { base: '/a', exclude: ['/abs/**'] } } }), /relative/);
+  assert.throws(() => loose({ ...base, input: { pages: { base: '/a', include: '../b/*.pug' } } }), /inside "base"/);
+  assert.throws(
+    () => loose({ ...base, input: { pages: { base: '/a', include: 'x/../../b/*.pug' } } }),
+    /inside "base"/,
+  );
+  assert.throws(() => loose({ ...base, input: { pages: 1 } }), /"input.pages"/);
+  assert.throws(() => loose({ ...base, input: { pages: { base: '/a', excludes: 'x/**' } } }), /unknown key "excludes"/);
   assert.throws(() => loose({ ...base, pugOptions: { filters: {} } }), /filters.*"filtersModule"/);
   assert.throws(() => loose({ ...base, filtersModule: 'relative.js' }), /"filtersModule" must be an absolute/);
   assert.throws(() => loose({ ...base, templateParamsModule: 'relative.js' }), /absolute path/);
@@ -287,10 +300,10 @@ test('dev compiles only the pages whose sources changed', async () => {
   assert.ok(sent[1]?.err.message.includes(source));
 });
 
-const startDevServer = async (plugin: TestPlugin): Promise<Handlers> => {
+const startDevServer = async (plugin: TestPlugin, send: (message: unknown) => void = () => {}): Promise<Handlers> => {
   plugin.configResolved({ command: 'serve', cacheDir: path.join(root, 'cache') });
   const handlers: Handlers = {};
-  await plugin.configureServer(fakeServer(handlers));
+  await plugin.configureServer(fakeServer(handlers, send));
   return handlers;
 };
 
@@ -344,6 +357,7 @@ test('two pages that write the same html file are reported once', async (t) => {
   const warnings: string[] = [];
   const plugin = createPlugin({
     workers: false,
+    onCollision: 'warn',
     input: { pages: [path.join(src, 'pages/*.pug'), path.join(src, 'other/*.pug')] },
   });
   plugin.configResolved({
@@ -357,4 +371,322 @@ test('two pages that write the same html file are reported once', async (t) => {
 
   assert.equal(warnings.length, 1);
   assert.match(warnings[0] ?? '', /both write .*page0\.html/);
+});
+
+const clashingInput = () => ({ pages: [path.join(src, 'pages/*.pug'), path.join(src, 'other/*.pug')] });
+
+test('a collision fails the build by default', async (t) => {
+  silenceConsole(t);
+  writePages(1);
+  write('other/page0.pug', 'p other\n');
+  const plugin = createPlugin({ workers: false, input: clashingInput() });
+
+  await assert.rejects(runBuild(plugin), /both write .*page0\.html/);
+});
+
+test('a collision only warns in dev by default', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  writePages(1);
+  write('other/page0.pug', 'p other\n');
+
+  await startDevServer(createPlugin({ input: clashingInput() }));
+
+  assert.equal(existsSync(path.join(dest, 'pages/page0.html')), true);
+});
+
+test("onCollision: 'error' fails the dev start", async () => {
+  writePages(1);
+  write('other/page0.pug', 'p other\n');
+
+  await assert.rejects(
+    startDevServer(createPlugin({ input: clashingInput(), onCollision: 'error' })),
+    /both write .*page0\.html/,
+  );
+});
+
+test("a collision created in dev with onCollision: 'error' is shown in the overlay and clears after the fix", async () => {
+  writePages(1);
+  const sent: any[] = [];
+  const handlers = await startDevServer(createPlugin({ input: clashingInput(), onCollision: 'error' }), (m) =>
+    sent.push(m),
+  );
+
+  const other = write('other/page0.pug', 'p other\n');
+  await handler(handlers, 'add')(other);
+  assert.equal(sent[0]?.type, 'error');
+  assert.match(sent[0]?.err.message, /both write .*page0\.html/);
+
+  rmSync(other);
+  await handler(handlers, 'unlink')(other);
+  assert.deepEqual(sent[1], { type: 'full-reload' });
+  assert.match(readFileSync(path.join(dest, 'pages/page0.html'), 'utf8'), /page 0 X/);
+});
+
+const writeNested = () => {
+  write('layout.pug', 'block content\n');
+  write('pages/cabinet/news/create.pug', 'extends ../../../layout\nblock content\n  p create\n');
+  write('pages/index.pug', 'p index\n');
+  write('pages/partials/form.pug', 'p form\n');
+};
+
+const buildWith = async (t: TestContext, input: PugToHtmlOptions['input']) => {
+  silenceConsole(t);
+  await runBuild(createPlugin({ workers: false, input }));
+};
+
+test('object input with flatten output', async (t) => {
+  writeNested();
+  await buildWith(t, { pages: { base: path.join(src, 'pages'), include: '**/*.pug' } });
+
+  assert.equal(readFileSync(path.join(dest, 'pages/create.html'), 'utf8'), '<p>create</p>');
+  assert.equal(existsSync(path.join(dest, 'pages/form.html')), true);
+});
+
+test('preserve output keeps the folders', async (t) => {
+  writeNested();
+  await buildWith(t, { pages: { base: path.join(src, 'pages'), output: 'preserve' } });
+
+  assert.equal(readFileSync(path.join(dest, 'pages/cabinet/news/create.html'), 'utf8'), '<p>create</p>');
+  assert.equal(existsSync(path.join(dest, 'pages/index.html')), true);
+});
+
+test('an output function names the file', async (t) => {
+  writeNested();
+  await buildWith(t, {
+    pages: { base: path.join(src, 'pages'), output: (rel) => rel.replace(/\//g, '-').replace(/\.pug$/, '.html') },
+  });
+
+  assert.equal(existsSync(path.join(dest, 'pages/cabinet-news-create.html')), true);
+});
+
+test('exclude skips files', async (t) => {
+  writeNested();
+  await buildWith(t, { pages: { base: path.join(src, 'pages'), exclude: 'partials/**' } });
+
+  assert.equal(existsSync(path.join(dest, 'pages/form.html')), false);
+  assert.equal(existsSync(path.join(dest, 'pages/index.html')), true);
+});
+
+test('an output function cannot write outside its subfolder', async (t) => {
+  silenceConsole(t);
+  writeNested();
+  const start = (output: (rel: string) => string) =>
+    createPlugin({ workers: false, input: { pages: { base: path.join(src, 'pages'), output } } }).buildStart();
+
+  assert.throws(() => start(() => '../amp/x.html'), /outside .*pages/);
+  assert.throws(() => start(() => ''), /empty/);
+  assert.throws(() => start(() => '/abs/x.html'), /relative/);
+});
+
+test('negated globs in an array still exclude', async (t) => {
+  writeNested();
+  await buildWith(t, { pages: [path.join(src, 'pages/**/*.pug'), `!${path.join(src, 'pages/partials/**')}`] });
+
+  assert.equal(existsSync(path.join(dest, 'pages/form.html')), false);
+  assert.equal(existsSync(path.join(dest, 'pages/create.html')), true);
+});
+
+test('a relative base resolves from the cwd', async (t) => {
+  writeNested();
+  const cwd = process.cwd();
+  process.chdir(root);
+  try {
+    await buildWith(t, { pages: { base: 'src/pages', output: 'preserve' } });
+  } finally {
+    process.chdir(cwd);
+  }
+
+  assert.equal(existsSync(path.join(dest, 'pages/cabinet/news/create.html')), true);
+});
+
+const writeUnderscored = () => {
+  write('pages/index.pug', 'p index\n');
+  write('pages/_form.pug', 'p form\n');
+  write('pages/_parts/field.pug', 'p field\n');
+};
+
+test('files and folders starting with _ are not pages', async (t) => {
+  writeUnderscored();
+  await buildWith(t, { pages: path.join(src, 'pages/**/*.pug') });
+  assert.equal(existsSync(path.join(dest, 'pages/index.html')), true);
+  assert.equal(existsSync(path.join(dest, 'pages/_form.html')), false);
+  assert.equal(existsSync(path.join(dest, 'pages/field.html')), false);
+
+  rmSync(dest, { recursive: true, force: true });
+  await buildWith(t, { pages: { base: path.join(src, 'pages'), output: 'preserve' } });
+  assert.equal(existsSync(path.join(dest, 'pages/index.html')), true);
+  assert.equal(existsSync(path.join(dest, 'pages/_form.html')), false);
+  assert.equal(existsSync(path.join(dest, 'pages/_parts/field.html')), false);
+});
+
+test('a _ folder above the glob does not hide pages', async (t) => {
+  src = path.join(root, '_work/src');
+  write('pages/index.pug', 'p index\n');
+  await buildWith(t, { pages: path.join(src, 'pages/*.pug') });
+  assert.equal(existsSync(path.join(dest, 'pages/index.html')), true);
+
+  rmSync(dest, { recursive: true, force: true });
+  await buildWith(t, { pages: { base: path.join(src, 'pages') } });
+  assert.equal(existsSync(path.join(dest, 'pages/index.html')), true);
+});
+
+test('ignoreUnderscore: false compiles _ files', async (t) => {
+  silenceConsole(t);
+  writeUnderscored();
+  await runBuild(
+    createPlugin({ workers: false, ignoreUnderscore: false, input: { pages: path.join(src, 'pages/**/*.pug') } }),
+  );
+
+  assert.equal(existsSync(path.join(dest, 'pages/_form.html')), true);
+  assert.equal(existsSync(path.join(dest, 'pages/field.html')), true);
+});
+
+const writeWithOrphans = () => {
+  writePages(2);
+  write('pages/_dead.pug', 'p dead\n');
+  write('dead-layout.pug', 'block content\n');
+};
+
+const captureWarnings = (plugin: TestPlugin, command: 'build' | 'serve' = 'build') => {
+  const warnings: string[] = [];
+  plugin.configResolved({
+    command,
+    cacheDir: path.join(root, 'cache'),
+    logger: { info: () => {}, warn: (m) => void warnings.push(m), error: () => {} },
+  });
+  return warnings;
+};
+
+const orphanWarnings = (warnings: string[]) => warnings.filter((w) => w.includes('no page uses'));
+
+test('build reports pug files no page uses', async () => {
+  writeWithOrphans();
+  const plugin = createPlugin({ workers: false, reportOrphans: { roots: [src] } });
+  const warnings = captureWarnings(plugin);
+
+  await runBuild(plugin);
+
+  const [report, ...rest] = orphanWarnings(warnings);
+  assert.equal(rest.length, 0);
+  assert.match(report ?? '', /_dead\.pug/);
+  assert.match(report ?? '', /dead-layout\.pug/);
+  assert.doesNotMatch(report ?? '', /[^-]layout\.pug|header\.pug|page0/);
+});
+
+test("reportOrphans: true scans the entries' roots", async () => {
+  writeWithOrphans();
+  const plugin = createPlugin({ reportOrphans: true });
+  const warnings = captureWarnings(plugin);
+
+  await runBuild(plugin);
+
+  const [report] = orphanWarnings(warnings);
+  assert.match(report ?? '', /_dead\.pug/);
+  assert.doesNotMatch(report ?? '', /dead-layout\.pug/);
+});
+
+test('a partial used by another entry is not an orphan', async () => {
+  writePages(1);
+  write('partials/amp-only.pug', 'p amp\n');
+  write('amp/a.pug', 'include ../partials/amp-only\n');
+  write('dead.pug', 'p dead\n');
+  const plugin = createPlugin({
+    workers: false,
+    input: { pages: path.join(src, 'pages/*.pug'), amp: path.join(src, 'amp/*.pug') },
+    reportOrphans: { roots: [src] },
+  });
+  const warnings = captureWarnings(plugin);
+
+  await runBuild(plugin);
+
+  const [report] = orphanWarnings(warnings);
+  assert.match(report ?? '', /dead\.pug/);
+  assert.doesNotMatch(report ?? '', /amp-only/);
+});
+
+test('dev reports orphans once until the list changes', async () => {
+  writeWithOrphans();
+  const plugin = createPlugin({ reportOrphans: true });
+  const warnings = captureWarnings(plugin, 'serve');
+  const handlers: Handlers = {};
+  await plugin.configureServer(fakeServer(handlers));
+  assert.equal(orphanWarnings(warnings).length, 1);
+
+  const page = path.join(src, 'pages/page0.pug');
+  await handler(handlers, 'change')(page);
+  assert.equal(orphanWarnings(warnings).length, 1);
+
+  const added = write('pages/_more.pug', 'p more\n');
+  await handler(handlers, 'add')(added);
+  assert.equal(orphanWarnings(warnings).length, 2);
+  assert.match(orphanWarnings(warnings)[1] ?? '', /_more\.pug/);
+});
+
+test('no orphan report without the option', async () => {
+  writeWithOrphans();
+  const plugin = createPlugin({ workers: false });
+  const warnings = captureWarnings(plugin);
+
+  await runBuild(plugin);
+
+  assert.equal(orphanWarnings(warnings).length, 0);
+});
+
+test("dev watches the entries' roots", async () => {
+  // Only a subfolder holds pages, so a sibling subfolder created later is seen only through the root.
+  write('pages/cabinet/index.pug', 'p cabinet\n');
+  const plugin = createPlugin({ input: { pages: { base: path.join(src, 'pages') } } });
+  plugin.configResolved({ command: 'serve', cacheDir: path.join(root, 'cache') });
+  const watched: string[] = [];
+  const server = { ...fakeServer({}), watcher: { add: (dir: string) => void watched.push(dir), on: () => {} } };
+
+  await plugin.configureServer(server);
+
+  assert.ok(watched.includes(path.join(src, 'pages')));
+});
+
+test('dev removes the old html when a page moves to another output path', async () => {
+  writeNested();
+  const base = path.join(src, 'pages');
+  await startDevServer(createPlugin({ input: { pages: { base, output: 'flatten' } } }));
+  const old = path.join(dest, 'pages/create.html');
+  assert.equal(existsSync(old), true);
+
+  await startDevServer(createPlugin({ input: { pages: { base, output: 'preserve' } } }));
+
+  assert.equal(existsSync(path.join(dest, 'pages/cabinet/news/create.html')), true);
+  assert.equal(existsSync(old), false);
+});
+
+test('a collision that comes back is reported again', async () => {
+  writePages(1);
+  const plugin = createPlugin({ input: clashingInput() });
+  const warnings = captureWarnings(plugin, 'serve');
+  const handlers: Handlers = {};
+  await plugin.configureServer(fakeServer(handlers));
+  const collisions = () => warnings.filter((w) => w.includes('both write'));
+
+  const other = write('other/page0.pug', 'p other\n');
+  await handler(handlers, 'add')(other);
+  await handler(handlers, 'change')(other);
+  assert.equal(collisions().length, 1);
+
+  rmSync(other);
+  await handler(handlers, 'unlink')(other);
+  write('other/page0.pug', 'p other\n');
+  await handler(handlers, 'add')(other);
+  assert.equal(collisions().length, 2);
+});
+
+test('the orphan report skips node_modules', async () => {
+  writeWithOrphans();
+  write('node_modules/pkg/fixture.pug', 'p fixture\n');
+  const plugin = createPlugin({ workers: false, reportOrphans: { roots: [src] } });
+  const warnings = captureWarnings(plugin);
+
+  await runBuild(plugin);
+
+  const [report] = orphanWarnings(warnings);
+  assert.match(report ?? '', /_dead\.pug/);
+  assert.doesNotMatch(report ?? '', /fixture\.pug/);
 });

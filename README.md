@@ -77,22 +77,75 @@ export default {
 ```
 
 Every file matched by `input[subfolder]` becomes `<dest>/<subfolder>/<basename>.html`. Files that are only included
-or extended by pages (layouts, partials, mixins) must not match the globs.
+or extended by pages (layouts, partials, mixins) must not become pages. Either keep them out of the globs, or name
+them like Sass and Jekyll partials: files `_*.pug` and anything in a `_*/` folder are skipped, so
+`pages/cabinet/news/_form.pug` can live next to the page that includes it. Only the path below the glob's static
+part (or below `base`) counts, so a `_` folder above the project does not hide anything. Set
+`ignoreUnderscore: false` to compile those files as pages.
+
+### Input with a base directory
+
+An `input` entry can also be an object. Its globs are relative to `base`, and it can keep the folder structure:
+
+```js
+pugToHtml({
+  input: {
+    pages: {
+      base: path.resolve('src/pages'),
+      include: '**/*.pug', // the default
+      exclude: ['partials/**'],
+      output: 'preserve',
+    },
+  },
+  dest: path.resolve('dist/templates'),
+});
+```
+
+- `base`: the directory of the pages. A relative path resolves from the current directory.
+- `include`, `exclude`: globs relative to `base`. Absolute patterns and patterns with `..` throw.
+- `output`: the html path relative to `<dest>/<subfolder>`.
+  - `'flatten'` (default): `<basename>.html`, as with a plain glob.
+  - `'preserve'`: the path below `base`. `src/pages/cabinet/news/create.pug` becomes
+    `dist/templates/pages/cabinet/news/create.html`.
+  - A function `(relPath) => string`: gets the page path relative to `base`, with `/` separators, and returns the
+    html path. A path that is empty, absolute or outside `<dest>/<subfolder>` throws.
 
 ## Options
 
-| Option                 | Type                               | Default           | Description                                               |
-| ---------------------- | ---------------------------------- | ----------------- | --------------------------------------------------------- |
-| `input`                | `{ [subfolder]: glob \| glob[] }`  | required          | Pages to compile, grouped by output subfolder (fast-glob) |
-| `dest`                 | `string`                           | required          | Output directory                                          |
-| `templateParams`       | `object`                           | `{}`              | Locals passed to every template                           |
-| `templateParamsModule` | `string` or `{ path, exportName }` | none              | Absolute path of a module that exports the locals         |
-| `filtersModule`        | `string` or `{ path, exportName }` | none              | Absolute path of a module that exports pug filters        |
-| `pugOptions`           | `object`                           | `{}`              | See [Pug options](#pug-options)                           |
-| `workers`              | `'auto'`, `number` or `false`      | `'auto'`          | Worker threads used in a build                            |
-| `cacheDir`             | `string`                           | Vite's `cacheDir` | Directory of the dev cache file `pug-cache.json`          |
+| Option                 | Type                                        | Default           | Description                                                                                                                |
+| ---------------------- | ------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `input`                | `{ [subfolder]: glob \| glob[] \| object }` | required          | Pages to compile, grouped by output subfolder (fast-glob). See [Input with a base directory](#input-with-a-base-directory) |
+| `dest`                 | `string`                                    | required          | Output directory                                                                                                           |
+| `templateParams`       | `object`                                    | `{}`              | Locals passed to every template                                                                                            |
+| `templateParamsModule` | `string` or `{ path, exportName }`          | none              | Absolute path of a module that exports the locals                                                                          |
+| `filtersModule`        | `string` or `{ path, exportName }`          | none              | Absolute path of a module that exports pug filters                                                                         |
+| `pugOptions`           | `object`                                    | `{}`              | See [Pug options](#pug-options)                                                                                            |
+| `workers`              | `'auto'`, `number` or `false`               | `'auto'`          | Worker threads used in a build                                                                                             |
+| `cacheDir`             | `string`                                    | Vite's `cacheDir` | Directory of the dev cache file `pug-cache.json`                                                                           |
+| `ignoreUnderscore`     | `boolean`                                   | `true`            | Skip files `_*.pug` and folders `_*/`                                                                                      |
+| `reportOrphans`        | `boolean` or `{ roots: string[] }`          | `false`           | See [Orphan report](#orphan-report)                                                                                        |
+| `onCollision`          | `'error'` or `'warn'`                       | see below         | Two pages that write the same html file                                                                                    |
 
 Invalid options throw when the plugin is created, not during the build.
+
+### Orphan report
+
+With `reportOrphans`, every build and every dev compile warns about `.pug` files that are not pages and that no
+page includes or extends: forgotten partials and dead templates.
+
+```text
+pug-to-html: 2 pug files are not pages and no page uses them:
+  src/pages/cabinet/_old-form.pug
+  src/layouts/legacy.pug
+```
+
+- `true` scans the roots of `input`: each `base`, and the static part of each glob.
+- `{ roots: [path.resolve('src')] }` scans these directories instead. Use it to include layouts and components that
+  live outside the pages folders, without changing `base`.
+- The pages and dependencies of all `input` entries count together: a partial used only by another entry is not
+  an orphan.
+- `node_modules` folders are skipped.
+- Dev repeats the warning only when the list changes.
 
 ### Template params
 
@@ -175,9 +228,11 @@ Details:
 - `configureServer` compiles on the main thread, before the server starts.
 - Only stale pages are compiled. A page is fresh when its html exists in `dest` and the mtime of the page and of
   every file it includes or extends equals the mtime recorded in `<cacheDir>/pug-cache.json`.
-- The directories of all pages and of their dependencies are watched. Any added, changed or removed `.pug` file
+- The roots of `input` (and of `reportOrphans`) are watched recursively, as are the directories of all pages and of
+  their dependencies, so a folder created while the server runs is seen too. Any added, changed or removed `.pug` file
   triggers a compile of the stale pages and a full page reload.
-- A page that is removed, or no longer matched by `input`, has its html removed from `dest`. This also happens
+- A page that is removed, or no longer matched by `input`, has its html removed from `dest`. So does the old html of
+  a page whose output path changed, for example when its entry switches from `output: 'flatten'` to `'preserve'`. This also happens
   when the dev server starts, for pages removed while it was stopped. Only html files recorded in the dev cache
   and inside `<dest>/<subfolder>` of this plugin's `input` are removed, so other files in `dest` and the pages of
   another plugin instance that shares `cacheDir` are never touched.
@@ -223,9 +278,15 @@ Cannot read properties of undefined (reading 'property')
 
 ## Safety
 
-- An `input` key that would place a file outside `dest` (for example `../x`) throws.
-- Two pages with the same basename in one subfolder write the same html file. The last one wins and a warning is
-  logged once. `**` globs flatten the directory structure, so keep basenames unique.
+- An `input` key that would place a file outside `dest` (for example `../x`) throws. So does an `output` function
+  that returns a path outside `<dest>/<subfolder>`: the file could overwrite another entry's pages, and the dev
+  server would never remove it.
+- Two pages can map to the same html file: with the default `'flatten'` output, two pages with the same basename
+  in one subfolder (`**` globs flatten the directory structure, so this is easy to miss), and with an `output`
+  function, any two pages it names alike. With `onCollision: 'error'` (the default in a build) this fails with both
+  pug paths. With `'warn'` (the default in dev) the last page wins and a warning is logged once, until the
+  collision goes away; if it comes back, it is reported again. A collision in dev with `'error'` is shown in the
+  error overlay and fails the dev server start.
 - Templates run as code with full access to Node, in the build process. Compile trusted templates only.
 
 ## Performance
