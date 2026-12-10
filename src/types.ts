@@ -23,12 +23,28 @@ export interface PugToHtmlModule {
   exportName?: string;
 }
 
+/** An `input` entry with a base directory. */
+export interface PugToHtmlInput {
+  /** Directory the pages are found in; relative paths resolve from the current directory. */
+  base: string;
+  /** Globs relative to `base`. Default: every `.pug` file below `base`. */
+  include?: string | string[];
+  /** Globs relative to `base` that are not pages. */
+  exclude?: string | string[];
+  /**
+   * Name of the html file, relative to `<dest>/<subfolder>`: `'flatten'` (default) gives
+   * `<basename>.html`, `'preserve'` keeps the folders below `base`, a function gets the path of the
+   * page relative to `base` (with `/` separators) and returns the html path.
+   */
+  output?: 'flatten' | 'preserve' | ((relPath: string) => string);
+}
+
 export interface PugToHtmlOptions {
   /**
-   * Pages to compile, grouped by output subfolder: `{ [subfolder]: glob }` (fast-glob patterns).
-   * Every matched file becomes `<dest>/<subfolder>/<basename>.html`.
+   * Pages to compile, grouped by output subfolder: `{ [subfolder]: glob | glob[] | PugToHtmlInput }`
+   * (fast-glob patterns). By default every page becomes `<dest>/<subfolder>/<basename>.html`.
    */
-  input: Record<string, string | string[]>;
+  input: Record<string, string | string[] | PugToHtmlInput>;
   /** Output directory. */
   dest: string;
   /** Locals passed to every template. Mutually exclusive with `templateParamsModule`. */

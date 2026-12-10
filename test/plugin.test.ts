@@ -245,6 +245,11 @@ test('rejects invalid options', () => {
   assert.throws(() => loose({ input: {} }), /"dest"/);
   assert.throws(() => loose({ ...base, workers: -1 }), /"workers"/);
   assert.throws(() => loose({ ...base, onCollision: 'x' }), /"onCollision"/);
+  assert.throws(() => loose({ ...base, input: { pages: {} } }), /"input.pages"/);
+  assert.throws(() => loose({ ...base, input: { pages: { base: '/a', output: 'x' } } }), /"input.pages"/);
+  assert.throws(() => loose({ ...base, input: { pages: { base: '/a', include: '/abs/*.pug' } } }), /relative/);
+  assert.throws(() => loose({ ...base, input: { pages: { base: '/a', exclude: ['/abs/**'] } } }), /relative/);
+  assert.throws(() => loose({ ...base, input: { pages: 1 } }), /"input.pages"/);
   assert.throws(() => loose({ ...base, pugOptions: { filters: {} } }), /filters.*"filtersModule"/);
   assert.throws(() => loose({ ...base, filtersModule: 'relative.js' }), /"filtersModule" must be an absolute/);
   assert.throws(() => loose({ ...base, templateParamsModule: 'relative.js' }), /absolute path/);
@@ -408,4 +413,81 @@ test("a collision created in dev with onCollision: 'error' is shown in the overl
   await handler(handlers, 'unlink')(other);
   assert.deepEqual(sent[1], { type: 'full-reload' });
   assert.match(readFileSync(path.join(dest, 'pages/page0.html'), 'utf8'), /page 0 X/);
+});
+
+const writeNested = () => {
+  write('layout.pug', 'block content\n');
+  write('pages/cabinet/news/create.pug', 'extends ../../../layout\nblock content\n  p create\n');
+  write('pages/index.pug', 'p index\n');
+  write('pages/partials/form.pug', 'p form\n');
+};
+
+const buildWith = async (t: TestContext, input: PugToHtmlOptions['input']) => {
+  silenceConsole(t);
+  await runBuild(createPlugin({ workers: false, input }));
+};
+
+test('object input with flatten output', async (t) => {
+  writeNested();
+  await buildWith(t, { pages: { base: path.join(src, 'pages'), include: '**/*.pug' } });
+
+  assert.equal(readFileSync(path.join(dest, 'pages/create.html'), 'utf8'), '<p>create</p>');
+  assert.equal(existsSync(path.join(dest, 'pages/form.html')), true);
+});
+
+test('preserve output keeps the folders', async (t) => {
+  writeNested();
+  await buildWith(t, { pages: { base: path.join(src, 'pages'), output: 'preserve' } });
+
+  assert.equal(readFileSync(path.join(dest, 'pages/cabinet/news/create.html'), 'utf8'), '<p>create</p>');
+  assert.equal(existsSync(path.join(dest, 'pages/index.html')), true);
+});
+
+test('an output function names the file', async (t) => {
+  writeNested();
+  await buildWith(t, {
+    pages: { base: path.join(src, 'pages'), output: (rel) => rel.replace(/\//g, '-').replace(/\.pug$/, '.html') },
+  });
+
+  assert.equal(existsSync(path.join(dest, 'pages/cabinet-news-create.html')), true);
+});
+
+test('exclude skips files', async (t) => {
+  writeNested();
+  await buildWith(t, { pages: { base: path.join(src, 'pages'), exclude: 'partials/**' } });
+
+  assert.equal(existsSync(path.join(dest, 'pages/form.html')), false);
+  assert.equal(existsSync(path.join(dest, 'pages/index.html')), true);
+});
+
+test('an output function cannot write outside its subfolder', async (t) => {
+  silenceConsole(t);
+  writeNested();
+  const start = (output: (rel: string) => string) =>
+    createPlugin({ workers: false, input: { pages: { base: path.join(src, 'pages'), output } } }).buildStart();
+
+  assert.throws(() => start(() => '../amp/x.html'), /outside .*pages/);
+  assert.throws(() => start(() => ''), /empty/);
+  assert.throws(() => start(() => '/abs/x.html'), /relative/);
+});
+
+test('negated globs in an array still exclude', async (t) => {
+  writeNested();
+  await buildWith(t, { pages: [path.join(src, 'pages/**/*.pug'), `!${path.join(src, 'pages/partials/**')}`] });
+
+  assert.equal(existsSync(path.join(dest, 'pages/form.html')), false);
+  assert.equal(existsSync(path.join(dest, 'pages/create.html')), true);
+});
+
+test('a relative base resolves from the cwd', async (t) => {
+  writeNested();
+  const cwd = process.cwd();
+  process.chdir(root);
+  try {
+    await buildWith(t, { pages: { base: 'src/pages', output: 'preserve' } });
+  } finally {
+    process.chdir(cwd);
+  }
+
+  assert.equal(existsSync(path.join(dest, 'pages/cabinet/news/create.html')), true);
 });

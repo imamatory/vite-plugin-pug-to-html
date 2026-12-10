@@ -32,3 +32,15 @@ pugToHtmlPlugin({ input: {}, dest: 'dist', pugOptions: { filters: {} } });
 pugToHtmlPlugin({ input: {}, dest: 'dist', workers: true });
 // @ts-expect-error `onCollision` takes 'error' or 'warn'
 pugToHtmlPlugin({ input: {}, dest: 'dist', onCollision: 'ignore' });
+
+pugToHtmlPlugin({
+  input: {
+    pages: { base: '/abs/src/pages', include: '**/*.pug', exclude: ['partials/**'], output: 'preserve' },
+    amp: { base: 'src/amp', output: (relPath: string) => relPath.replace(/\.pug$/, '.html') },
+  },
+  dest: 'dist',
+});
+// @ts-expect-error `output` takes 'flatten', 'preserve' or a function
+pugToHtmlPlugin({ input: { pages: { base: 'src', output: 'keep' } }, dest: 'dist' });
+// @ts-expect-error an object entry needs `base`
+pugToHtmlPlugin({ input: { pages: { include: '*.pug' } }, dest: 'dist' });

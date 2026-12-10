@@ -1,7 +1,9 @@
 // Vite plugin: compiles standalone pug pages to html files in `dest`.
 //
 // Options:
-// - `input`: `{ [subfolder]: glob }`. Every matched file becomes `<dest>/<subfolder>/<name>.html`.
+// - `input`: `{ [subfolder]: glob | glob[] | { base, include, exclude, output } }`. By default every
+//   matched file becomes `<dest>/<subfolder>/<name>.html`; `output: 'preserve'` keeps the folders below
+//   `base`.
 // - `dest`: output directory.
 // - `templateParams`: object passed to every template.
 // - `templateParamsModule`: absolute path of a module that exports the params, or
@@ -28,13 +30,13 @@ import path from 'path';
 import type { Plugin, ResolvedConfig, ViteDevServer } from 'vite';
 import { createCompiler, loadModuleSpec, validatePugOptions } from './compiler.js';
 import type { ModuleSpec, RenderResult } from './compiler.js';
+import { findPages, validateInputEntry } from './pages.js';
 import { CompileCancelledError, compileInWorkers } from './pool.js';
 import type { PugToHtmlModule, PugToHtmlOptions } from './types.js';
 
-export type { PugToHtmlModule, PugToHtmlOptions, PugToHtmlPugOptions } from './types.js';
+export type { PugToHtmlInput, PugToHtmlModule, PugToHtmlOptions, PugToHtmlPugOptions } from './types.js';
 
 const require = createRequire(import.meta.url);
-const { globSync } = require('fast-glob') as typeof import('fast-glob');
 const pc = require('picocolors') as typeof import('picocolors');
 
 // Used until `configResolved` provides Vite's logger, e.g. when the hooks are called directly.
@@ -136,6 +138,7 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
   if (!input || typeof input !== 'object') {
     throw new Error(`pug-to-html: "input" must be an object, got ${typeof input}`);
   }
+  Object.entries(input).forEach(([subfolder, entry]) => validateInputEntry(subfolder, entry));
   if (!dest) {
     throw new Error('pug-to-html: "dest" is required');
   }
@@ -253,14 +256,24 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
     const pages: Page[] = [];
     const owners = new Map<string, string>();
 
-    Object.entries(input).forEach(([subfolder, pattern]) => {
-      const files = globSync(pattern);
-      globResults[subfolder] = files;
+    Object.entries(input).forEach(([subfolder, entry]) => {
+      const found = findPages(entry);
+      globResults[subfolder] = found.map((page) => page.filePath);
+      const subfolderDir = path.resolve(destRoot, subfolder);
 
-      files.forEach((filePath) => {
-        const htmlPath = path.resolve(destRoot, subfolder, `${path.basename(filePath, '.pug')}.html`);
+      found.forEach(({ filePath, relOutput }) => {
+        if (typeof relOutput !== 'string' || relOutput === '') {
+          throw new Error(`pug-to-html: the output path of ${filePath} is empty`);
+        }
+        if (path.isAbsolute(relOutput)) {
+          throw new Error(`pug-to-html: the output path of ${filePath} must be relative, got ${relOutput}`);
+        }
+        const htmlPath = path.resolve(subfolderDir, relOutput);
         if (!htmlPath.startsWith(destRoot + path.sep)) {
           throw new Error(`pug-to-html: output of ${filePath} is outside "dest": ${htmlPath}`);
+        }
+        if (!htmlPath.startsWith(subfolderDir + path.sep)) {
+          throw new Error(`pug-to-html: output of ${filePath} is outside ${subfolderDir}: ${htmlPath}`);
         }
         const owner = owners.get(htmlPath);
         if (owner !== undefined && owner !== filePath) {

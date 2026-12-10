@@ -79,19 +79,46 @@ export default {
 Every file matched by `input[subfolder]` becomes `<dest>/<subfolder>/<basename>.html`. Files that are only included
 or extended by pages (layouts, partials, mixins) must not match the globs.
 
+### Input with a base directory
+
+An `input` entry can also be an object. Its globs are relative to `base`, and it can keep the folder structure:
+
+```js
+pugToHtml({
+  input: {
+    pages: {
+      base: path.resolve('src/pages'),
+      include: '**/*.pug', // the default
+      exclude: ['partials/**'],
+      output: 'preserve',
+    },
+  },
+  dest: path.resolve('dist/templates'),
+});
+```
+
+- `base`: the directory of the pages. A relative path resolves from the current directory.
+- `include`, `exclude`: globs relative to `base`. Absolute patterns throw.
+- `output`: the html path relative to `<dest>/<subfolder>`.
+  - `'flatten'` (default): `<basename>.html`, as with a plain glob.
+  - `'preserve'`: the path below `base`. `src/pages/cabinet/news/create.pug` becomes
+    `dist/templates/pages/cabinet/news/create.html`.
+  - A function `(relPath) => string`: gets the page path relative to `base`, with `/` separators, and returns the
+    html path. A path that is empty, absolute or outside `<dest>/<subfolder>` throws.
+
 ## Options
 
-| Option                 | Type                               | Default           | Description                                               |
-| ---------------------- | ---------------------------------- | ----------------- | --------------------------------------------------------- |
-| `input`                | `{ [subfolder]: glob \| glob[] }`  | required          | Pages to compile, grouped by output subfolder (fast-glob) |
-| `dest`                 | `string`                           | required          | Output directory                                          |
-| `templateParams`       | `object`                           | `{}`              | Locals passed to every template                           |
-| `templateParamsModule` | `string` or `{ path, exportName }` | none              | Absolute path of a module that exports the locals         |
-| `filtersModule`        | `string` or `{ path, exportName }` | none              | Absolute path of a module that exports pug filters        |
-| `pugOptions`           | `object`                           | `{}`              | See [Pug options](#pug-options)                           |
-| `workers`              | `'auto'`, `number` or `false`      | `'auto'`          | Worker threads used in a build                            |
-| `cacheDir`             | `string`                           | Vite's `cacheDir` | Directory of the dev cache file `pug-cache.json`          |
-| `onCollision`          | `'error'` or `'warn'`              | see below         | Two pages that write the same html file                   |
+| Option                 | Type                                        | Default           | Description                                                                                                                |
+| ---------------------- | ------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `input`                | `{ [subfolder]: glob \| glob[] \| object }` | required          | Pages to compile, grouped by output subfolder (fast-glob). See [Input with a base directory](#input-with-a-base-directory) |
+| `dest`                 | `string`                                    | required          | Output directory                                                                                                           |
+| `templateParams`       | `object`                                    | `{}`              | Locals passed to every template                                                                                            |
+| `templateParamsModule` | `string` or `{ path, exportName }`          | none              | Absolute path of a module that exports the locals                                                                          |
+| `filtersModule`        | `string` or `{ path, exportName }`          | none              | Absolute path of a module that exports pug filters                                                                         |
+| `pugOptions`           | `object`                                    | `{}`              | See [Pug options](#pug-options)                                                                                            |
+| `workers`              | `'auto'`, `number` or `false`               | `'auto'`          | Worker threads used in a build                                                                                             |
+| `cacheDir`             | `string`                                    | Vite's `cacheDir` | Directory of the dev cache file `pug-cache.json`                                                                           |
+| `onCollision`          | `'error'` or `'warn'`                       | see below         | Two pages that write the same html file                                                                                    |
 
 Invalid options throw when the plugin is created, not during the build.
 
@@ -224,7 +251,9 @@ Cannot read properties of undefined (reading 'property')
 
 ## Safety
 
-- An `input` key that would place a file outside `dest` (for example `../x`) throws.
+- An `input` key that would place a file outside `dest` (for example `../x`) throws. So does an `output` function
+  that returns a path outside `<dest>/<subfolder>`: the file could overwrite another entry's pages, and the dev
+  server would never remove it.
 - Two pages with the same basename in one subfolder write the same html file. `**` globs flatten the directory
   structure, so this is easy to miss. With `onCollision: 'error'` (the default in a build) it fails with both pug
   paths. With `'warn'` (the default in dev) a warning is logged once and the last page wins. A collision in dev
