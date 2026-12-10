@@ -36,7 +36,8 @@ local all = (fast) {
         glob = List("**/*.md")
         // The generated changelog links to a compare URL whose tag is pushed after the pre-push hook runs.
         exclude = List("CHANGELOG.md")
-        check = "lychee --no-progress {{ files }}"
+        // Only local links: external sites such as npmjs.com reject automated requests (403).
+        check = "lychee --no-progress --offline {{ files }}"
     }
 }
 
