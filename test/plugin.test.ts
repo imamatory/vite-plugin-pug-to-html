@@ -638,3 +638,16 @@ test("dev watches the entries' roots", async () => {
 
   assert.ok(watched.includes(path.join(src, 'pages')));
 });
+
+test('dev removes the old html when a page moves to another output path', async () => {
+  writeNested();
+  const base = path.join(src, 'pages');
+  await startDevServer(createPlugin({ input: { pages: { base, output: 'flatten' } } }));
+  const old = path.join(dest, 'pages/create.html');
+  assert.equal(existsSync(old), true);
+
+  await startDevServer(createPlugin({ input: { pages: { base, output: 'preserve' } } }));
+
+  assert.equal(existsSync(path.join(dest, 'pages/cabinet/news/create.html')), true);
+  assert.equal(existsSync(old), false);
+});

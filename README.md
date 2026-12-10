@@ -230,7 +230,8 @@ Details:
 - The roots of `input` (and of `reportOrphans`) are watched recursively, as are the directories of all pages and of
   their dependencies, so a folder created while the server runs is seen too. Any added, changed or removed `.pug` file
   triggers a compile of the stale pages and a full page reload.
-- A page that is removed, or no longer matched by `input`, has its html removed from `dest`. This also happens
+- A page that is removed, or no longer matched by `input`, has its html removed from `dest`. So does the old html of
+  a page whose output path changed, for example when its entry switches from `output: 'flatten'` to `'preserve'`. This also happens
   when the dev server starts, for pages removed while it was stopped. Only html files recorded in the dev cache
   and inside `<dest>/<subfolder>` of this plugin's `input` are removed, so other files in `dest` and the pages of
   another plugin instance that shares `cacheDir` are never touched.

@@ -321,7 +321,8 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
   // recorded in the cache are removed, and only inside this plugin's output folders: another plugin
   // instance can share the cache file. When a current page writes the same html file, its html is
   // now missing, so `compileStale` writes it again instead of keeping the removed page's content.
-  // Returns whether the cache changed.
+  // A page whose html path changed (e.g. `output: 'flatten'` → `'preserve'`) has its old html removed
+  // the same way, unless a current page writes that path. Returns whether the cache changed.
   const removeGonePages = (pages: Page[], cache: PugCache): boolean => {
     const pageFiles = new Set(pages.map((page) => page.filePath));
     const outputDirs = Object.keys(input).map((subfolder) => path.resolve(destRoot, subfolder) + path.sep);
@@ -331,12 +332,20 @@ export default function pugToHtmlPlugin(options: PugToHtmlOptions): Plugin {
       (filePath) => !pageFiles.has(filePath) && isOwnOutput(cache.files[filePath]?.output),
     );
 
-    gone.forEach((filePath) => {
+    const currentOutputs = new Set(pages.map((page) => page.htmlPath));
+    const moved = pages
+      .map((page) => page.filePath)
+      .filter((filePath) => {
+        const output = cache.files[filePath]?.output;
+        return isOwnOutput(output) && !currentOutputs.has(output as string);
+      });
+
+    [...gone, ...moved].forEach((filePath) => {
       const output = cache.files[filePath]?.output;
       if (output) rmSync(output, { force: true });
       delete cache.files[filePath];
     });
-    return gone.length > 0;
+    return gone.length + moved.length > 0;
   };
 
   const inputRoots = () => [...new Set(Object.values(input).flatMap((entry) => entryRoots(entry)))];
